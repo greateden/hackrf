@@ -1,0 +1,17 @@
+# Local Python/cache files
+__pycache__/
+*.py[cod]
+
+# Local HackRF tooling and environments
+mamba-env/
+tools/Library/
+tools/info/
+tools/__pycache__/
+tools/micromamba.tar.bz2
+
+# Large SDR captures
+*.iq
+*.wav
+
+# Local logs
+*.log
