@@ -12,6 +12,8 @@ from urllib.parse import parse_qs, urlparse
 
 import numpy as np
 
+import noaa_apt
+
 sys.path.insert(0, str(Path(__file__).resolve().parent / "tools"))
 from decode_adsb_iq import bits_to_int, decode_callsign, hex_from_bits, scan_raw
 
@@ -36,7 +38,7 @@ HTML = r"""<!doctype html>
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>HackRF ADS-B Live</title>
+  <title>HackRF Toolbox - ADS-B Live</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
   <style>
@@ -228,7 +230,7 @@ HTML = r"""<!doctype html>
   <div class="app">
     <aside>
       <header>
-        <h1>HackRF ADS-B Live</h1>
+        <h1>ADS-B Live</h1>
         <div class="subtitle" id="receiver">Receiver idle</div>
       </header>
       <div class="status-row">
@@ -350,6 +352,219 @@ HTML = r"""<!doctype html>
     const events = new EventSource('/events');
     events.onmessage = event => update(JSON.parse(event.data));
     fetch('/api/start', { method: 'POST' });
+  </script>
+</body>
+</html>"""
+
+
+TOOLBOX_HTML = r"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HackRF Toolbox</title>
+  <style>
+    :root { color-scheme: dark; --bg:#101214; --panel:#1b2023; --line:#343b40; --text:#f2f4f3; --muted:#aeb7b4; --accent:#42d392; --sky:#67b7ff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font-family: "Segoe UI", Roboto, Arial, sans-serif; }
+    main { max-width: 1100px; margin: 0 auto; padding: 34px 18px; }
+    header { margin-bottom: 24px; }
+    h1 { margin: 0; font-size: 34px; letter-spacing: 0; }
+    p { color: var(--muted); line-height: 1.55; max-width: 760px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    a.card { display: block; min-height: 230px; padding: 20px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel); color: var(--text); text-decoration: none; }
+    .card:hover { border-color: var(--accent); filter: brightness(1.06); }
+    .label { color: var(--muted); font-size: 12px; text-transform: uppercase; font-weight: 750; }
+    h2 { margin: 8px 0 10px; font-size: 24px; }
+    .pill { display: inline-block; margin-top: 18px; padding: 7px 10px; border-radius: 999px; background: #233029; color: var(--accent); font-size: 12px; font-weight: 750; }
+    .sky { background: #1a2630; color: var(--sky); }
+    @media (max-width: 760px) { .grid { grid-template-columns: 1fr; } h1 { font-size: 28px; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>HackRF Toolbox</h1>
+      <p>Local SDR tools for HackRF One. ADS-B is live and operational; NOAA APT is included as a legacy planning and capture workflow because the classic NOAA APT satellites have been decommissioned.</p>
+    </header>
+    <div class="grid">
+      <a class="card" href="/adsb">
+        <div class="label">Feature 1</div>
+        <h2>ADS-B Aircraft Map</h2>
+        <p>Receive 1090 MHz ADS-B, decode aircraft state, and plot live positions on OpenStreetMap.</p>
+        <span class="pill">Live receiver</span>
+      </a>
+      <a class="card" href="/noaa">
+        <div class="label">Feature 2</div>
+        <h2>NOAA APT Planner</h2>
+        <p>Plan legacy NOAA APT passes, get antenna pointing guidance, and capture raw IQ around 137 MHz with LNA power enabled.</p>
+        <span class="pill sky">Legacy weather satellite workflow</span>
+      </a>
+    </div>
+  </main>
+</body>
+</html>"""
+
+
+NOAA_HTML = r"""<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>HackRF Toolbox - NOAA APT</title>
+  <style>
+    :root { color-scheme: dark; --bg:#101214; --panel:#191d20; --panel2:#22272b; --line:#343b40; --text:#f2f4f3; --muted:#aeb7b4; --accent:#67b7ff; --warn:#ffb454; --good:#42d392; --bad:#ff6b6b; }
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; background: var(--bg); color: var(--text); font-family: "Segoe UI", Roboto, Arial, sans-serif; }
+    main { max-width: 1180px; margin: 0 auto; padding: 22px 16px 40px; }
+    nav { margin-bottom: 16px; }
+    nav a { color: var(--accent); text-decoration: none; font-weight: 700; }
+    h1 { margin: 0; font-size: 30px; letter-spacing: 0; }
+    h2 { margin: 0 0 12px; font-size: 16px; }
+    p { color: var(--muted); line-height: 1.5; }
+    .layout { display: grid; grid-template-columns: 360px 1fr; gap: 14px; margin-top: 18px; }
+    .panel { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 14px; }
+    label { display: block; color: var(--muted); font-size: 12px; margin: 10px 0 5px; }
+    input, select { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--panel2); color: var(--text); }
+    button { margin-top: 10px; padding: 10px 12px; border-radius: 8px; border: 1px solid var(--line); background: #1d4d6f; color: var(--text); font-weight: 750; cursor: pointer; }
+    button:hover { filter: brightness(1.1); }
+    .danger { background: #633033; border-color: #9f4d52; }
+    .status { color: var(--warn); font-weight: 700; }
+    .guide { display: grid; gap: 8px; color: var(--muted); font-size: 13px; }
+    .guide strong { color: var(--text); }
+    .passes { display: grid; gap: 10px; }
+    .pass { border: 1px solid var(--line); border-radius: 8px; background: var(--panel2); padding: 12px; display: grid; grid-template-columns: 1.2fr 1fr 1fr; gap: 10px; align-items: center; }
+    .sat { font-weight: 850; font-size: 16px; }
+    .recommended { color: var(--good); font-size: 12px; font-weight: 800; }
+    .muted { color: var(--muted); }
+    .log { margin-top: 12px; white-space: pre-wrap; font-family: Consolas, monospace; font-size: 12px; color: var(--muted); }
+    @media (max-width: 860px) { .layout { grid-template-columns: 1fr; } .pass { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <nav><a href="/">HackRF Toolbox</a> · <a href="/adsb">ADS-B</a></nav>
+    <h1>NOAA APT Planner</h1>
+    <p>Plan pointing and capture for the legacy NOAA APT workflow. As of 2026, NOAA-15, NOAA-18, and NOAA-19 are decommissioned, so this tool is mainly useful for historical/experimental capture workflows and for adapting toward other 137 MHz weather satellites.</p>
+    <div class="layout">
+      <aside class="panel">
+        <h2>Location</h2>
+        <label for="lat">Latitude</label>
+        <input id="lat" value="-45.8742" />
+        <label for="lon">Longitude</label>
+        <input id="lon" value="170.5036" />
+        <label for="hours">Hours ahead</label>
+        <input id="hours" type="number" min="1" max="72" value="24" />
+        <label for="minel">Minimum elevation</label>
+        <input id="minel" type="number" min="0" max="80" value="10" />
+        <button id="plan">Find passes</button>
+        <h2 style="margin-top:18px">Capture</h2>
+        <label for="satellite">Satellite</label>
+        <select id="satellite">
+          <option>NOAA 15</option>
+          <option>NOAA 18</option>
+          <option>NOAA 19</option>
+        </select>
+        <label for="seconds">Capture seconds</label>
+        <input id="seconds" type="number" min="30" max="1200" value="900" />
+        <button id="capture">Capture IQ</button>
+        <button class="danger" id="stop">Stop capture</button>
+        <div class="log" id="capture-status"></div>
+      </aside>
+      <section>
+        <div class="panel">
+          <h2>Research Notes</h2>
+          <div class="guide" id="guide"></div>
+        </div>
+        <div class="panel" style="margin-top:14px">
+          <h2>Passes</h2>
+          <div class="passes" id="passes"></div>
+        </div>
+      </section>
+    </div>
+  </main>
+  <script>
+    const passesEl = document.getElementById('passes');
+    const guideEl = document.getElementById('guide');
+    const statusEl = document.getElementById('capture-status');
+
+    function localTime(iso) {
+      return new Date(iso).toLocaleString([], { hour: '2-digit', minute: '2-digit', day: '2-digit', month: 'short' });
+    }
+
+    function mhz(value) {
+      return Number(value).toFixed(4) + ' MHz';
+    }
+
+    function renderGuide(data) {
+      const antenna = data.antenna;
+      guideEl.innerHTML = `
+        <div><strong>Status:</strong> <span class="status">${data.note}</span></div>
+        <div><strong>V-dipole:</strong> ${antenna.v_dipole.element_length_cm} cm per element, ${antenna.v_dipole.included_angle_deg}° included angle, roughly ${antenna.v_dipole.tip_spacing_cm} cm between tips.</div>
+        <div><strong>Placement:</strong> ${antenna.v_dipole.placement}</div>
+        <div><strong>Pointing:</strong> ${antenna.tracking}</div>
+        <div><strong>Filtering:</strong> ${antenna.filtering}</div>`;
+    }
+
+    function renderPasses(data) {
+      renderGuide(data);
+      if (!data.passes.length) {
+        passesEl.innerHTML = '<p>No matching TLE passes were found. Because NOAA APT is decommissioned, current TLE sets may omit some satellites.</p>';
+        return;
+      }
+      passesEl.innerHTML = data.passes.map(pass => `
+        <div class="pass">
+          <div>
+            <div class="sat">${pass.satellite} <span class="muted">${mhz(pass.frequency_mhz)}</span></div>
+            <div class="muted">${localTime(pass.rise_utc)} to ${localTime(pass.set_utc)} · ${pass.duration_minutes} min</div>
+            <div class="status">${pass.status_note}</div>
+          </div>
+          <div>
+            <div>Rise ${pass.rise_bearing} ${pass.rise_az_deg}°</div>
+            <div>Peak ${pass.max_bearing} ${pass.max_az_deg}° · ${pass.max_elevation_deg}° elevation</div>
+            <div>Set ${pass.set_bearing} ${pass.set_az_deg}°</div>
+          </div>
+          <div>${pass.recommended ? '<span class="recommended">Good geometry</span>' : '<span class="muted">Low pass</span>'}</div>
+        </div>`).join('');
+    }
+
+    async function loadPasses() {
+      passesEl.innerHTML = '<p>Fetching TLEs and calculating passes...</p>';
+      const query = new URLSearchParams({
+        lat: document.getElementById('lat').value,
+        lon: document.getElementById('lon').value,
+        hours: document.getElementById('hours').value,
+        min_elevation: document.getElementById('minel').value,
+      });
+      const response = await fetch('/api/noaa/passes?' + query);
+      renderPasses(await response.json());
+    }
+
+    async function loadStatus() {
+      const response = await fetch('/api/noaa/status');
+      const data = await response.json();
+      const capture = data.recorder.last_capture;
+      statusEl.textContent = data.recorder.running
+        ? 'Capture running: ' + capture.path
+        : capture ? 'Last capture: ' + capture.path : 'No capture started';
+    }
+
+    document.getElementById('plan').addEventListener('click', loadPasses);
+    document.getElementById('capture').addEventListener('click', async () => {
+      const body = new URLSearchParams({
+        satellite: document.getElementById('satellite').value,
+        seconds: document.getElementById('seconds').value,
+      });
+      const response = await fetch('/api/noaa/capture/start', { method: 'POST', body });
+      statusEl.textContent = JSON.stringify(await response.json(), null, 2);
+    });
+    document.getElementById('stop').addEventListener('click', async () => {
+      await fetch('/api/noaa/capture/stop', { method: 'POST' });
+      loadStatus();
+    });
+    loadStatus();
+    loadPasses();
+    setInterval(loadStatus, 3000);
   </script>
 </body>
 </html>"""
@@ -771,13 +986,40 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(payload)
 
+    def _read_form(self):
+        length = int(self.headers.get("Content-Length", "0") or 0)
+        body = self.rfile.read(length).decode("utf-8", errors="replace") if length else ""
+        return {key: values[0] for key, values in parse_qs(body).items()}
+
     def do_GET(self):
-        path = urlparse(self.path).path
+        parsed = urlparse(self.path)
+        path = parsed.path
         if path == "/":
+            self._send(200, TOOLBOX_HTML, "text/html; charset=utf-8")
+            return
+        if path == "/adsb":
             self._send(200, HTML, "text/html; charset=utf-8")
+            return
+        if path == "/noaa":
+            self._send(200, NOAA_HTML, "text/html; charset=utf-8")
             return
         if path == "/api/status":
             self._send(200, json.dumps(store.snapshot(receiver.running(), receiver.config)), "application/json")
+            return
+        if path == "/api/noaa/status":
+            self._send(200, json.dumps(noaa_apt.noaa_status()), "application/json")
+            return
+        if path == "/api/noaa/passes":
+            query = parse_qs(parsed.query)
+            try:
+                lat = float(query.get("lat", ["-45.8742"])[0])
+                lon = float(query.get("lon", ["170.5036"])[0])
+                hours = int(float(query.get("hours", ["24"])[0]))
+                min_elevation = float(query.get("min_elevation", ["10"])[0])
+                payload = noaa_apt.plan_passes(lat, lon, hours=max(1, min(hours, 72)), min_elevation=min_elevation)
+                self._send(200, json.dumps(payload), "application/json")
+            except Exception as exc:
+                self._send(500, json.dumps({"error": str(exc)}), "application/json")
             return
         if path == "/events":
             self.send_response(200)
@@ -805,6 +1047,21 @@ class Handler(BaseHTTPRequestHandler):
             receiver.stop()
             self._send(200, '{"ok": true}', "application/json")
             return
+        if path == "/api/noaa/capture/start":
+            form = self._read_form()
+            try:
+                payload = noaa_apt.recorder.start_capture(
+                    form.get("satellite", "NOAA 18"),
+                    seconds=max(30, min(int(float(form.get("seconds", "900"))), 1200)),
+                )
+                self._send(200, json.dumps({"ok": True, "capture": payload}), "application/json")
+            except Exception as exc:
+                self._send(400, json.dumps({"ok": False, "error": str(exc)}), "application/json")
+            return
+        if path == "/api/noaa/capture/stop":
+            noaa_apt.recorder.stop()
+            self._send(200, '{"ok": true}', "application/json")
+            return
         self._send(404, "Not found")
 
     def log_message(self, format, *args):
@@ -814,14 +1071,15 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     port = int(os.environ.get("ADSB_GUI_PORT", "8765"))
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
-    print(f"ADS-B GUI running at http://127.0.0.1:{port}")
-    print("The receiver starts automatically when the page loads.")
+    print(f"HackRF Toolbox running at http://127.0.0.1:{port}")
+    print("Open /adsb for the aircraft map or /noaa for the NOAA APT planner.")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
         receiver.stop()
+        noaa_apt.recorder.stop()
         server.server_close()
 
 
